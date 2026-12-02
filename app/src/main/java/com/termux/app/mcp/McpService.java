@@ -170,7 +170,8 @@ public class McpService extends Service {
                     String rpcResponse = processJsonRpc(body);
                     OutputStream clientOut = (sid != null) ? sseClients.get(sid) : null;
                     if (clientOut != null && !rpcResponse.isEmpty()) {
-                        writeSse(clientOut, rpcResponse + "\n");
+                        // MCP SSE 规范要求: event: message\ndata: <json>\n\n (空行结束事件)
+                        writeSse(clientOut, "event: message\ndata: " + rpcResponse.replace("\n", " ") + "\n\n");
                     }
                     sendAccepted(rawOut);
                     socket.close();
