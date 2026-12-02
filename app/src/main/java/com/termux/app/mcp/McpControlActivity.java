@@ -170,6 +170,11 @@ public class McpControlActivity extends AppCompatActivity {
         row.addView(label);
 
         serviceSwitch = new MaterialSwitch(this);
+        // 修复崩溃：SwitchCompat 测量时若 textOn/textOff 为 null，
+        // StaticLayout 会对 null 调用 length() 触发 NPE。显式设文字并关闭文字显示。
+        serviceSwitch.setTextOn("开");
+        serviceSwitch.setTextOff("关");
+        serviceSwitch.setShowText(false);
         serviceSwitch.setChecked(true);
         serviceSwitch.setOnCheckedChangeListener((btn, on) -> {
             if (on) {
