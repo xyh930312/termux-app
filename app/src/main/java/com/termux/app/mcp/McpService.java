@@ -6,22 +6,26 @@ import android.content.Intent;
 import android.os.IBinder;
 import android.util.Log;
 
-import org.nanohttpd.NanoHTTPD;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PipedInputStream;
-import java.io.PipedOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * McpService: 内嵌 MCP/SSE server 的 Android Service。
- * 随 TermuxApplication 启动，监听 0.0.0.0:8787，暴露 termux 能力给 MCP 客户端。
+ * McpService: 内嵌 MCP/SSE server 的 Android Service, 零第三方依赖。
+ * 用原生 ServerSocket 实现 HTTP/SSE + JSON-RPC, 随 TermuxApplication 启动。
  *
  * 端点:
  *   GET  /sse       SSE 长连接 (MCP transport)
@@ -56,128 +60,158 @@ public class McpService extends Service {
     @Override
     public void onDestroy() {
         if (server != null) {
-            server.stop();
+            server.stopServer();
             server = null;
         }
         super.onDestroy();
     }
 
-    /** 内嵌 HTTP server，实现 MCP/SSE + JSON-RPC */
-    static class McpHttpServer extends NanoHTTPD {
+    /** 零依赖 HTTP/SSE server, 基于 ServerSocket */
+    static class McpHttpServer extends Thread {
         private final Context ctx;
-        private final Map<String, PipedOutputStream> sessions = new ConcurrentHashMap<>();
+        private final ServerSocket serverSocket;
+        private final Map<String, OutputStream> sseClients = new ConcurrentHashMap<>();
+        private volatile boolean running = true;
 
-        McpHttpServer(Context ctx, int port) {
-            super(port);
+        McpHttpServer(Context ctx, int port) throws IOException {
             this.ctx = ctx;
+            this.serverSocket = new ServerSocket(port, 50, InetAddress.getByName("0.0.0.0"));
+            setName("termux-mcp-http");
         }
 
         @Override
-        public Response serve(IHTTPSession session) {
-            String uri = session.getUri();
-            Method method = session.getMethod();
-
-            if ("/health".equals(uri)) {
-                return newFixedLengthResponse(Response.Status.OK, "application/json",
-                        "{\"ok\":true,\"name\":\"termux-mcp\",\"tools\":" + McpTools.TOOL_COUNT + "}");
-            }
-            if ("/sse".equals(uri) && method == Method.GET) {
-                return handleSse();
-            }
-            if ("/messages".equals(uri) && method == Method.POST) {
-                return handleMessages(session);
-            }
-            return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "not found");
-        }
-
-        private Response handleSse() {
-            String sessionId = UUID.randomUUID().toString();
-            PipedInputStream in = new PipedInputStream(64 * 1024);
-            PipedOutputStream out;
-            try {
-                out = new PipedOutputStream(in);
-            } catch (IOException e) {
-                return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, e.getMessage());
-            }
-            sessions.put(sessionId, out);
-            try {
-                // MCP: 先推 endpoint 事件，告诉客户端 POST 到哪
-                out.write(("event: endpoint\ndata: /messages?sessionId=" + sessionId + "\n\n").getBytes("UTF-8"));
-                out.flush();
-            } catch (IOException e) {
-                Log.e(TAG, "sse init write failed", e);
-            }
-            Response r = newChunkedResponse(Response.Status.OK, "text/event-stream", in);
-            r.addHeader("Cache-Control", "no-cache");
-            r.addHeader("Connection", "keep-alive");
-            r.addHeader("Access-Control-Allow-Origin", "*");
-            return r;
-        }
-
-        private Response handleMessages(IHTTPSession session) {
-            Map<String, List<String>> params = session.getParameters();
-            List<String> sidList = params.get("sessionId");
-            if (sidList == null || sidList.isEmpty()) {
-                return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "missing sessionId");
-            }
-            String sessionId = sidList.get(0);
-
-            // 读 POST body
-            Map<String, String> files = new HashMap<>();
-            try {
-                session.parseBody(files);
-            } catch (IOException | ResponseException e) {
-                return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, e.getMessage());
-            }
-            String body = files.get("postData");
-            if (body == null) body = "";
-
-            String rpcResponse = processJsonRpc(body);
-            PipedOutputStream out = sessions.get(sessionId);
-            if (out != null && !rpcResponse.isEmpty()) {
+        public void run() {
+            while (running) {
                 try {
-                    out.write(rpcResponse.getBytes("UTF-8"));
-                    out.flush();
+                    final Socket client = serverSocket.accept();
+                    new Thread(() -> handleClient(client)).start();
                 } catch (IOException e) {
-                    Log.e(TAG, "sse write response failed", e);
-                    sessions.remove(sessionId);
+                    if (running) Log.e(TAG, "accept failed", e);
                 }
             }
-            return newFixedLengthResponse(Response.Status.ACCEPTED, MIME_PLAINTEXT, "");
         }
 
-        /** 处理 MCP JSON-RPC，返回要推回 SSE 的字符串（notification 返回空串） */
+        void stopServer() {
+            running = false;
+            try {
+                serverSocket.close();
+            } catch (IOException ignored) {
+            }
+            for (OutputStream out : sseClients.values()) {
+                try {
+                    out.close();
+                } catch (IOException ignored) {
+                }
+            }
+            sseClients.clear();
+        }
+
+        private void handleClient(Socket socket) {
+            String sessionId = null;
+            try {
+                InputStream in = socket.getInputStream();
+                OutputStream rawOut = socket.getOutputStream();
+
+                String requestLine = readLine(in);
+                if (requestLine == null || requestLine.isEmpty()) return;
+                String[] req = requestLine.split(" ");
+                String method = req.length > 0 ? req[0] : "";
+                String target = req.length > 1 ? req[1] : "/";
+
+                int contentLength = 0;
+                String line;
+                while ((line = readLine(in)) != null && !line.isEmpty()) {
+                    if (line.toLowerCase().startsWith("content-length:")) {
+                        try {
+                            contentLength = Integer.parseInt(line.substring(15).trim());
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                }
+
+                String path = target.split("\\?")[0];
+                int qi = target.indexOf('?');
+                Map<String, String> query = (qi >= 0) ? parseQuery(target.substring(qi + 1)) : new HashMap<>();
+
+                String body = "";
+                if (contentLength > 0) {
+                    byte[] buf = new byte[contentLength];
+                    int total = 0;
+                    while (total < contentLength) {
+                        int r = in.read(buf, total, contentLength - total);
+                        if (r < 0) break;
+                        total += r;
+                    }
+                    body = new String(buf, 0, total, StandardCharsets.UTF_8);
+                }
+
+                if ("/health".equals(path)) {
+                    sendJson(rawOut, "{\"ok\":true,\"name\":\"termux-mcp\",\"tools\":" + McpTools.TOOL_COUNT + "}");
+                    socket.close();
+                } else if ("/sse".equals(path) && "GET".equals(method)) {
+                    sessionId = UUID.randomUUID().toString();
+                    String headers = "HTTP/1.1 200 OK\r\n"
+                            + "Content-Type: text/event-stream\r\n"
+                            + "Cache-Control: no-cache\r\n"
+                            + "Connection: keep-alive\r\n"
+                            + "Access-Control-Allow-Origin: *\r\n"
+                            + "\r\n";
+                    rawOut.write(headers.getBytes(StandardCharsets.US_ASCII));
+                    rawOut.flush();
+                    OutputStream clientOut = new BufferedOutputStream(rawOut);
+                    sseClients.put(sessionId, clientOut);
+                    writeSse(clientOut, "event: endpoint\ndata: /messages?sessionId=" + sessionId + "\n\n");
+                    // 保持连接: 阻塞读, 客户端断开则 read 返回 -1
+                    while (running && in.read() != -1) {
+                        // wait for client disconnect
+                    }
+                } else if ("/messages".equals(path) && "POST".equals(method)) {
+                    String sid = query.get("sessionId");
+                    String rpcResponse = processJsonRpc(body);
+                    OutputStream clientOut = (sid != null) ? sseClients.get(sid) : null;
+                    if (clientOut != null && !rpcResponse.isEmpty()) {
+                        writeSse(clientOut, rpcResponse + "\n");
+                    }
+                    sendAccepted(rawOut);
+                    socket.close();
+                } else {
+                    sendNotFound(rawOut);
+                    socket.close();
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "handleClient error", e);
+            } finally {
+                if (sessionId != null) sseClients.remove(sessionId);
+                try {
+                    socket.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+
+        /** 处理 MCP JSON-RPC, 返回要推回 SSE 的字符串 (notification 返回空串) */
         private String processJsonRpc(String body) {
             try {
                 JSONObject req = new JSONObject(body);
                 String method = req.optString("method", "");
-                Object id = req.opt("id"); // null 表示 notification
-
-                // notification 无需响应
-                if (id == null || id == JSONObject.NULL) {
-                    return "";
-                }
+                Object id = req.opt("id");
+                if (id == null || id == JSONObject.NULL) return ""; // notification
 
                 JSONObject result = new JSONObject();
                 switch (method) {
-                    case "initialize": {
+                    case "initialize":
                         result.put("protocolVersion", "2024-11-05");
                         result.put("capabilities", new JSONObject().put("tools", new JSONObject()));
-                        result.put("serverInfo", new JSONObject()
-                                .put("name", "termux-mcp")
-                                .put("version", "1.0.0"));
+                        result.put("serverInfo", new JSONObject().put("name", "termux-mcp").put("version", "1.0.0"));
                         break;
-                    }
-                    case "tools/list": {
+                    case "tools/list":
                         result.put("tools", McpTools.listTools());
                         break;
-                    }
                     case "tools/call": {
                         JSONObject params = req.optJSONObject("params");
                         if (params == null) {
                             result.put("isError", true);
-                            result.put("content", new JSONArray().put(new JSONObject()
-                                    .put("type", "text").put("text", "missing params")));
+                            result.put("content", new JSONArray().put(new JSONObject().put("type", "text").put("text", "missing params")));
                             break;
                         }
                         String name = params.optString("name", "");
@@ -188,21 +222,16 @@ public class McpService extends Service {
                         } catch (Exception e) {
                             result = new JSONObject();
                             result.put("isError", true);
-                            result.put("content", new JSONArray().put(new JSONObject()
-                                    .put("type", "text").put("text", "tool error: " + e.getMessage())));
+                            result.put("content", new JSONArray().put(new JSONObject().put("type", "text").put("text", "tool error: " + e.getMessage())));
                         }
                         break;
                     }
-                    default: {
+                    default:
                         JSONObject resp = new JSONObject();
                         resp.put("id", id);
-                        resp.put("error", new JSONObject()
-                                .put("code", -32601)
-                                .put("message", "method not found: " + method));
+                        resp.put("error", new JSONObject().put("code", -32601).put("message", "method not found: " + method));
                         return resp.toString();
-                    }
                 }
-
                 JSONObject resp = new JSONObject();
                 resp.put("id", id);
                 resp.put("result", result);
@@ -211,6 +240,54 @@ public class McpService extends Service {
                 Log.e(TAG, "jsonrpc parse failed", e);
                 return "";
             }
+        }
+
+        // ---------- IO helpers ----------
+        /** 逐字节读一行, 不预读body */
+        private static String readLine(InputStream in) throws IOException {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            int b;
+            while ((b = in.read()) != -1) {
+                if (b == '\n') break;
+                if (b != '\r') baos.write(b);
+            }
+            return baos.toString("UTF-8");
+        }
+
+        private static Map<String, String> parseQuery(String q) {
+            Map<String, String> m = new HashMap<>();
+            if (q == null || q.isEmpty()) return m;
+            for (String pair : q.split("&")) {
+                String[] kv = pair.split("=", 2);
+                if (kv.length == 2) m.put(kv[0], kv[1]);
+            }
+            return m;
+        }
+
+        private static synchronized void writeSse(OutputStream out, String data) throws IOException {
+            out.write(data.getBytes(StandardCharsets.UTF_8));
+            out.flush();
+        }
+
+        private static void sendJson(OutputStream out, String json) throws IOException {
+            byte[] b = json.getBytes(StandardCharsets.UTF_8);
+            String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                    + b.length + "\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n";
+            out.write(head.getBytes(StandardCharsets.US_ASCII));
+            out.write(b);
+            out.flush();
+        }
+
+        private static void sendAccepted(OutputStream out) throws IOException {
+            String head = "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\n\r\n";
+            out.write(head.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+        }
+
+        private static void sendNotFound(OutputStream out) throws IOException {
+            String head = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found";
+            out.write(head.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
         }
     }
 }

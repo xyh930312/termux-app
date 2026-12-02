@@ -22,16 +22,15 @@ import android.util.Log;
 import android.widget.Toast;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.Locale;
 
 /**
  * MCP 工具定义 + 执行。用 Android 原生 API 实现，不依赖 termux-api 命令行。
@@ -49,7 +48,7 @@ public final class McpTools {
     private McpTools() {}
 
     // ---------- 工具元数据 ----------
-    static JSONArray listTools() {
+    static JSONArray listTools() throws JSONException {
         JSONArray tools = new JSONArray();
         tools.put(tool("exec_command", "在 Termux 上执行任意 shell 命令, 返回 stdout/stderr/退出码",
                 obj("command", str()).put("cwd", optStr())));
@@ -103,11 +102,13 @@ public final class McpTools {
             case "termux_notification":
                 result = notify(ctx, args.getString("title"), args.getString("content"));
                 break;
-            case "termux_toast":
+            case "termux_toast": {
+                final String toastText = args.getString("text");
                 new Handler(Looper.getMainLooper()).post(() ->
-                        Toast.makeText(ctx, args.getString("text"), Toast.LENGTH_LONG).show());
+                        Toast.makeText(ctx, toastText, Toast.LENGTH_LONG).show());
                 result = "{\"ok\":true}";
                 break;
+            }
             case "termux_clipboard_get":
                 result = clipboardGet(ctx);
                 break;
@@ -166,21 +167,36 @@ public final class McpTools {
     }
 
     private static String readFile(String path) {
+        FileInputStream fis = null;
         try {
-            return new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8);
+            File f = new File(path);
+            byte[] buf = new byte[(int) f.length()];
+            fis = new FileInputStream(f);
+            int off = 0;
+            int r;
+            while (off < buf.length && (r = fis.read(buf, off, buf.length - off)) != -1) off += r;
+            return new String(buf, 0, off, StandardCharsets.UTF_8);
         } catch (Exception e) {
             return "{\"ok\":false,\"error\":\"" + esc(e.getMessage()) + "\"}";
+        } finally {
+            if (fis != null) try { fis.close(); } catch (Exception ignored) {}
         }
     }
 
     private static String writeFile(String path, String content) {
+        FileOutputStream fos = null;
         try {
-            Path p = Paths.get(path);
-            Files.createDirectories(p.getParent());
-            Files.write(p, content.getBytes(StandardCharsets.UTF_8));
-            return "{\"ok\":true,\"path\":\"" + esc(path) + "\",\"bytes\":" + content.getBytes(StandardCharsets.UTF_8).length + "}";
+            File f = new File(path);
+            File parent = f.getParentFile();
+            if (parent != null) parent.mkdirs();
+            byte[] data = content.getBytes(StandardCharsets.UTF_8);
+            fos = new FileOutputStream(f);
+            fos.write(data);
+            return "{\"ok\":true,\"path\":\"" + esc(path) + "\",\"bytes\":" + data.length + "}";
         } catch (Exception e) {
             return "{\"ok\":false,\"error\":\"" + esc(e.getMessage()) + "\"}";
+        } finally {
+            if (fos != null) try { fos.close(); } catch (Exception ignored) {}
         }
     }
 
@@ -317,12 +333,12 @@ public final class McpTools {
         return new File(p).isAbsolute() ? p : new File(HOME, p).getAbsolutePath();
     }
 
-    private static JSONObject okResult(String text) {
+    private static JSONObject okResult(String text) throws JSONException {
         return new JSONObject().put("content", new JSONArray()
                 .put(new JSONObject().put("type", "text").put("text", text)));
     }
 
-    private static JSONObject errorResult(String msg) {
+    private static JSONObject errorResult(String msg) throws JSONException {
         return new JSONObject().put("isError", true).put("content", new JSONArray()
                 .put(new JSONObject().put("type", "text").put("text", msg)));
     }
@@ -332,16 +348,18 @@ public final class McpTools {
     }
 
     // JSON schema builders
-    private static JSONObject tool(String name, String desc, JSONObject schema) {
+    private static JSONObject tool(String name, String desc, JSONObject schema) throws JSONException {
         return new JSONObject().put("name", name).put("description", desc)
                 .put("inputSchema", schema.put("type", "object"));
     }
 
     private static JSONObject obj() { return new JSONObject(); }
-    private static JSONObject obj(String k, Object v) { return new JSONObject().put("properties", new JSONObject().put(k, v)); }
-    private static JSONObject str() { return new JSONObject().put("type", "string"); }
-    private static JSONObject optStr() { return new JSONObject().put("type", "string"); }
-    private static JSONObject optInt() { return new JSONObject().put("type", "integer"); }
-    private static JSONObject optBool() { return new JSONObject().put("type", "boolean"); }
-    private static JSONObject boolSchema() { return new JSONObject().put("type", "boolean"); }
+    private static JSONObject obj(String k, Object v) throws JSONException {
+        return new JSONObject().put("properties", new JSONObject().put(k, v));
+    }
+    private static JSONObject str() throws JSONException { return new JSONObject().put("type", "string"); }
+    private static JSONObject optStr() throws JSONException { return new JSONObject().put("type", "string"); }
+    private static JSONObject optInt() throws JSONException { return new JSONObject().put("type", "integer"); }
+    private static JSONObject optBool() throws JSONException { return new JSONObject().put("type", "boolean"); }
+    private static JSONObject boolSchema() throws JSONException { return new JSONObject().put("type", "boolean"); }
 }
