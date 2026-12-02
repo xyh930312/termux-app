@@ -148,6 +148,14 @@ public class McpService extends Service {
                 if ("/health".equals(path)) {
                     sendJson(rawOut, "{\"ok\":true,\"name\":\"termux-mcp\",\"tools\":" + McpTools.TOOL_COUNT + "}");
                     socket.close();
+                } else if ("/rpc".equals(path) && "POST".equals(method)) {
+                    // 同步 JSON-RPC 端点: 直接返回结果 (兼容隧道/代理对 SSE 缓冲的场景)
+                    String rpcResponse = processJsonRpc(body);
+                    if (rpcResponse.isEmpty()) {
+                        rpcResponse = "{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{}}";
+                    }
+                    sendJson(rawOut, rpcResponse);
+                    socket.close();
                 } else if ("/sse".equals(path) && "GET".equals(method)) {
                     sessionId = UUID.randomUUID().toString();
                     String headers = "HTTP/1.1 200 OK\r\n"
