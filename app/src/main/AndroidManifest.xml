@@ -65,11 +65,7 @@
             android:resizeableActivity="true"
             android:theme="@style/Theme.TermuxActivity.DayNight.NoActionBar"
             tools:targetApi="n">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+            <!-- termux-mcp: 启动入口已移到 McpControlActivity，终端改由面板进入 -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
@@ -109,11 +105,26 @@
             android:label="@string/title_activity_termux_settings"
             android:theme="@style/Theme.TermuxApp.DayNight.NoActionBar" />
 
+        <!-- termux-mcp: App 启动入口 = 集成主界面（终端/控制/设置），点图标直接进 -->
+        <activity
+            android:name=".app.mcp.McpMainActivity"
+            android:exported="true"
+            android:label="@string/application_name"
+            android:theme="@style/Theme.TermuxApp.DayNight.NoActionBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 旧控制面板保留但不再作为启动入口 -->
         <activity
             android:name=".app.mcp.McpControlActivity"
-            android:exported="true"
+            android:exported="false"
             android:label="MCP 控制面板"
-            android:theme="@style/Theme.TermuxApp.DayNight.DarkActionBar" />
+            android:theme="@style/Theme.TermuxApp.DayNight.NoActionBar" />
 
         <activity
             android:name=".shared.activities.ReportActivity"

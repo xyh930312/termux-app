@@ -141,11 +141,49 @@ public class McpControlActivity extends AppCompatActivity {
 
     /** 组装所有卡片 —— 扩展时在这里加 add*Card() */
     private void buildUI() {
+        addTerminalCard();      // 终端入口放最前，点图标进面板就能一键进 Termux
         addServiceCard();
         addAddressCard();
         addToolsCard();
         addQuickActionsCard();
         addAboutCard();
+    }
+
+    /** 卡片 0：打开 Termux 终端（把终端集成进控制面板） */
+    private void addTerminalCard() {
+        MaterialCardView card = newCard();
+        LinearLayout box = cardBody(card);
+        box.addView(sectionTitle("🖥️ Termux 终端"));
+
+        TextView hint = new TextView(this);
+        hint.setText("进入完整 Termux 终端，执行 shell 命令、管理文件与软件包。");
+        hint.setTextColor(COLOR_TEXT_SEC);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        box.addView(hint);
+
+        Button open = new Button(this);
+        open.setText("打开终端 →");
+        open.setTextColor(Color.WHITE);
+        open.setAllCaps(false);
+        GradientDrawable ob = new GradientDrawable();
+        ob.setColor(COLOR_PRIMARY);
+        ob.setCornerRadius(dp(10));
+        open.setBackground(ob);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        open.setLayoutParams(lp);
+        open.setOnClickListener(v -> {
+            try {
+                Intent i = new Intent(this, com.termux.app.TermuxActivity.class);
+                startActivity(i);
+            } catch (Exception e) {
+                toast("打开终端失败: " + e.getMessage());
+            }
+        });
+        box.addView(open);
+
+        container.addView(card, cardLp());
     }
 
     /** 卡片 1：服务开关 */
