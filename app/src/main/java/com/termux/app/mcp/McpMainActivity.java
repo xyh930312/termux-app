@@ -528,7 +528,7 @@ public class McpMainActivity extends AppCompatActivity {
         MaterialCardView miscCard = newCard();
         LinearLayout mb = cardBody(miscCard);
         mb.addView(sectionTitle("其他"));
-        logSwitch = addToggleRow(mb, "详细日志", "log_level", false);
+        logSwitch = addToggleRow(mb, "详细日志", "mcp_verbose_log", false);
         TextView reset = new TextView(this);
         reset.setText("恢复默认设置");
         reset.setTextColor(COLOR_PRIMARY);
@@ -563,7 +563,7 @@ public class McpMainActivity extends AppCompatActivity {
         sw.setTextOn("开");
         sw.setTextOff("关");
         sw.setShowText(false);
-        sw.setChecked(prefs.getBoolean(key, def));
+        sw.setChecked(safeGetBool(key, def));
         sw.setOnCheckedChangeListener((btn, on) -> {
             saveBool(key, on);
             applySetting(key, on);
@@ -582,13 +582,26 @@ public class McpMainActivity extends AppCompatActivity {
     }
 
     private int getFontSize() {
-        String s = prefs.getString("fontsize", null);
-        if (s == null) return 14;
-        try { return Integer.parseInt(s); } catch (Exception e) { return 14; }
+        try {
+            String s = prefs.getString("fontsize", null);
+            if (s == null) return 14;
+            return Integer.parseInt(s);
+        } catch (Exception e) {
+            return 14;
+        }
     }
 
     private void saveBool(String key, boolean val) {
         prefs.edit().putBoolean(key, val).apply();
+    }
+
+    /** 安全读取布尔值：真实 Termux 偏好文件里同名 key 可能是别的数据类型，避免 ClassCastException。 */
+    private boolean safeGetBool(String key, boolean def) {
+        try {
+            return prefs.getBoolean(key, def);
+        } catch (Exception e) {
+            return def;
+        }
     }
 
     private void applySetting(String key, boolean on) {
@@ -605,7 +618,11 @@ public class McpMainActivity extends AppCompatActivity {
     }
 
     private void resetSettings() {
-        prefs.edit().clear().apply();
+        // 只清除本控制面板写入的 key，绝不清 Termux 自身配置
+        SharedPreferences.Editor e = prefs.edit();
+        e.remove("fontsize");
+        e.remove("mcp_verbose_log");
+        e.apply();
         refreshSettings();
         toast("已恢复默认设置");
     }
@@ -613,9 +630,10 @@ public class McpMainActivity extends AppCompatActivity {
     private void refreshSettings() {
         if (fontSizeLabel == null) return;
         fontSizeLabel.setText("字体大小：" + getFontSize() + " sp");
-        if (toolbarSwitch != null) toolbarSwitch.setChecked(prefs.getBoolean("show_extra_keys", true));
-        if (keyboardSwitch != null) keyboardSwitch.setChecked(prefs.getBoolean("soft_keyboard_enabled", true));
-        if (screenOnSwitch != null) screenOnSwitch.setChecked(prefs.getBoolean("screen_always_on", false));
+        if (toolbarSwitch != null) toolbarSwitch.setChecked(safeGetBool("show_extra_keys", true));
+        if (keyboardSwitch != null) keyboardSwitch.setChecked(safeGetBool("soft_keyboard_enabled", true));
+        if (screenOnSwitch != null) screenOnSwitch.setChecked(safeGetBool("screen_always_on", false));
+        if (logSwitch != null) logSwitch.setChecked(safeGetBool("mcp_verbose_log", false));
         if (terminalView != null) terminalView.setTextSize(getFontSize());
     }
 
