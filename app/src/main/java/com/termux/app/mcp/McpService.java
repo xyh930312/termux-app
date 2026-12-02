@@ -37,6 +37,24 @@ public class McpService extends Service {
     private static final int PORT = 8787;
 
     private McpHttpServer server;
+    private static McpService instance;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+    }
+
+    /** 供控制面板查询服务是否在运行 */
+    public static boolean isRunning() {
+        return instance != null && instance.server != null && instance.server.isAlive();
+    }
+
+    /** 供控制面板本地调用工具 (绕过网络, 直接走 JSON-RPC 处理) */
+    public static String callLocal(String jsonRpcBody) {
+        if (instance == null || instance.server == null) return "{\"error\":\"server not running\"}";
+        return instance.server.processJsonRpcLocal(jsonRpcBody);
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -63,6 +81,7 @@ public class McpService extends Service {
             server.stopServer();
             server = null;
         }
+        instance = null;
         super.onDestroy();
     }
 
@@ -196,6 +215,12 @@ public class McpService extends Service {
                 } catch (IOException ignored) {
                 }
             }
+        }
+
+        /** 供控制面板本地调用: 直接处理并返回结果字符串 */
+        String processJsonRpcLocal(String body) {
+            String result = processJsonRpc(body);
+            return result.isEmpty() ? "{\"ok\":true}" : result;
         }
 
         /** 处理 MCP JSON-RPC, 返回要推回 SSE 的字符串 (notification 返回空串) */
