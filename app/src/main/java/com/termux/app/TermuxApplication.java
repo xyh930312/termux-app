@@ -71,6 +71,15 @@ public class TermuxApplication extends Application {
         if (isTermuxFilesDirectoryAccessible) {
             TermuxShellEnvironment.writeEnvironmentToFile(this);
         }
+
+        // Start embedded MCP/SSE server (termux-mcp) — exposes Android/Termux capabilities over HTTP
+        try {
+            Intent mcpIntent = new Intent(this, com.termux.app.mcp.McpService.class);
+            startService(mcpIntent);
+            Logger.logInfo(LOG_TAG, "termux-mcp service started on port 8787");
+        } catch (Exception e) {
+            Logger.logError(LOG_TAG, "Failed to start termux-mcp service: " + e.getMessage());
+        }
     }
 
     public static void setLogConfig(Context context) {
