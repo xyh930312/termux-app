@@ -206,6 +206,7 @@ public class McpMainActivity extends AppCompatActivity {
             terminalView.post(() -> {
                 terminalView.requestFocus();
                 if (terminalSession != null) terminalView.attachSession(terminalSession);
+                showKeyboard(terminalView);
             });
         }
         if (idx == TAB_CONTROL) refreshStatus();
@@ -243,6 +244,12 @@ public class McpMainActivity extends AppCompatActivity {
         terminalView = new TerminalView(this, null);
         terminalView.setTerminalViewClient(new SimpleTerminalViewClient());
         terminalView.setTextSize(14);
+        // 关键：允许获取焦点 + 触摸聚焦，否则输入法不会弹出
+        terminalView.setFocusable(true);
+        terminalView.setFocusableInTouchMode(true);
+        terminalView.setLongClickable(true);
+        // 点击终端区域主动唤起软键盘
+        terminalView.setOnClickListener(v -> showKeyboard(terminalView));
         terminalView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         page.addView(terminalView);
@@ -706,6 +713,20 @@ public class McpMainActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(12);
         return lp;
+    }
+
+    /** 主动唤起软键盘 */
+    private void showKeyboard(View view) {
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                view.requestFocus();
+                imm.showSoftInput(view, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            }
+        } catch (Exception e) {
+            // 忽略：部分设备无物理键盘模块
+        }
     }
 
     private void copyToClipboard(String text) {
