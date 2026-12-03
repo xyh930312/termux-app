@@ -37,6 +37,13 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
+    <!-- termux-mcp: 工具所需额外权限 -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".app.TermuxApplication"
         android:allowBackup="false"
@@ -58,11 +65,7 @@
             android:resizeableActivity="true"
             android:theme="@style/Theme.TermuxActivity.DayNight.NoActionBar"
             tools:targetApi="n">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+            <!-- termux-mcp: 启动入口已移到 McpMainActivity，终端改由面板进入 -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
@@ -73,6 +76,27 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- termux-mcp: App 启动入口 = 集成主界面（终端/控制/设置），点图标直接进 -->
+        <activity
+            android:name=".app.mcp.McpMainActivity"
+            android:exported="true"
+            android:label="@string/application_name"
+            android:theme="@style/Theme.TermuxApp.DayNight.NoActionBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|keyboard|keyboardHidden|navigation"
+            android:windowSoftInputMode="adjustResize"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".app.mcp.McpControlActivity"
+            android:exported="false"
+            android:label="MCP 控制面板"
+            android:theme="@style/Theme.TermuxApp.DayNight.NoActionBar" />
 
         <activity-alias
             android:name=".HomeActivity"
@@ -205,6 +229,11 @@
                 <action android:name="${TERMUX_PACKAGE_NAME}.RUN_COMMAND" />
             </intent-filter>
         </service>
+
+        <!-- termux-mcp: embedded MCP/SSE server -->
+        <service
+            android:name=".app.mcp.McpService"
+            android:exported="false" />
 
 
         <!-- This (or rather, value 2.1 or higher) is needed to make the Samsung Galaxy S8 mark the

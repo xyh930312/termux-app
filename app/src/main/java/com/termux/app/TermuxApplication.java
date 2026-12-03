@@ -2,6 +2,7 @@ package com.termux.app;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.Intent;
 
 import com.termux.BuildConfig;
 import com.termux.shared.errors.Error;
@@ -70,6 +71,14 @@ public class TermuxApplication extends Application {
 
         if (isTermuxFilesDirectoryAccessible) {
             TermuxShellEnvironment.writeEnvironmentToFile(this);
+        }
+
+        // termux-mcp: 启动内置 MCP/SSE 服务，端口 8787
+        try {
+            startService(new Intent(this, com.termux.app.mcp.McpService.class));
+            Logger.logInfo(LOG_TAG, "termux-mcp service started on port 8787");
+        } catch (Exception e) {
+            Logger.logError(LOG_TAG, "Failed to start termux-mcp service: " + e.getMessage());
         }
     }
 
