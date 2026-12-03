@@ -487,151 +487,80 @@ public class McpMainActivity extends AppCompatActivity {
     }
 
     // ==================== Tab 3: 设置 ====================
-    private android.widget.Switch fontSizeSwitch, toolbarSwitch, keyboardSwitch, screenOnSwitch, logSwitch;
-    private TextView fontSizeLabel;
-
+    // 直接嵌入 Termux 官方设置 Fragment —— 稳定、完整、读写真实偏好，不再自绘易崩的开关。
     private LinearLayout buildSettingsPage() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(COLOR_BG);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
-        box.setPadding(pad, pad, pad, dp(24));
-
-        box.addView(sectionTitle("终端外观"));
-
-        // 字体大小：减/显示/加
-        MaterialCardView fontCard = newCard();
-        LinearLayout fb = cardBody(fontCard);
-        fontSizeLabel = new TextView(this);
-        fontSizeLabel.setText("字体大小");
-        fontSizeLabel.setTextColor(COLOR_TEXT);
-        fontSizeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        fb.addView(fontSizeLabel);
-        LinearLayout frow = new LinearLayout(this);
-        frow.setOrientation(LinearLayout.HORIZONTAL);
-        frow.setPadding(0, dp(8), 0, 0);
-        frow.addView(actionButton("A−", v -> changeFontSize(-1)));
-        frow.addView(actionButton("A＋", v -> changeFontSize(1)));
-        fb.addView(frow);
-        box.addView(fontCard, cardLp());
-
-        // 开关类设置
-        MaterialCardView togglesCard = newCard();
-        LinearLayout tb = cardBody(togglesCard);
-        tb.addView(sectionTitle("终端行为"));
-        toolbarSwitch = addToggleRow(tb, "显示扩展按键工具栏", "show_extra_keys", true);
-        keyboardSwitch = addToggleRow(tb, "启用软键盘", "soft_keyboard_enabled", true);
-        screenOnSwitch = addToggleRow(tb, "屏幕常亮", "screen_always_on", false);
-
-        box.addView(togglesCard, cardLp());
-
-        MaterialCardView miscCard = newCard();
-        LinearLayout mb = cardBody(miscCard);
-        mb.addView(sectionTitle("其他"));
-        logSwitch = addToggleRow(mb, "详细日志", "mcp_verbose_log", false);
-        TextView reset = new TextView(this);
-        reset.setText("恢复默认设置");
-        reset.setTextColor(COLOR_PRIMARY);
-        reset.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        reset.setPadding(0, dp(14), 0, dp(4));
-        reset.setOnClickListener(v -> resetSettings());
-        mb.addView(reset);
-        box.addView(miscCard, cardLp());
-
-        scroll.addView(box, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        page.setBackgroundColor(COLOR_BG);
+
+        // 顶部小提示 + 进入完整设置入口
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(Color.WHITE);
+        bar.setPadding(dp(16), dp(12), dp(16), dp(12));
+        TextView tip = new TextView(this);
+        tip.setText("Termux 设置（改动即时生效）");
+        tip.setTextColor(COLOR_TEXT);
+        tip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tip.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(tip);
+        Button more = new Button(this);
+        more.setText("完整设置 →");
+        more.setTextColor(COLOR_PRIMARY);
+        more.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        more.setAllCaps(false);
+        more.setBackgroundColor(Color.TRANSPARENT);
+        more.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(this, com.termux.app.activities.SettingsActivity.class));
+            } catch (Exception e) {
+                toast("打开设置失败: " + e.getMessage());
+            }
+        });
+        bar.addView(more);
+        page.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 官方 TermuxPreferencesFragment 容器（内含字体/主题/终端外观等全部设置）
+        FrameLayout container = new FrameLayout(this);
+        container.setId(R.id.mcp_settings_fragment_container);
+        container.setBackgroundColor(COLOR_BG);
+        page.addView(container, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // 嵌入官方设置 Fragment（只添加一次）
+        if (savedInstanceStateFragment == null) {
+            savedInstanceStateFragment = new com.termux.app.fragments.settings.TermuxPreferencesFragment();
+            getSupportFragmentManager().beginTransaction()
+                    .replace(R.id.mcp_settings_fragment_container, savedInstanceStateFragment)
+                    .commit();
+        }
         return page;
     }
-
-    private android.widget.Switch addToggleRow(LinearLayout parent, String label, String key, boolean def) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(8), 0, dp(8));
-        TextView t = new TextView(this);
-        t.setText(label);
-        t.setTextColor(COLOR_TEXT);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        t.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(t);
-        android.widget.Switch sw = makeSwitch(safeGetBool(key, def));
-        sw.setOnCheckedChangeListener((btn, on) -> {
-            saveBool(key, on);
-            applySetting(key, on);
-        });
-        row.addView(sw);
-        parent.addView(row);
-        return sw;
-    }
-
-    private void changeFontSize(int delta) {
-        int cur = getFontSize();
-        int next = Math.max(8, Math.min(28, cur + delta));
-        prefs.edit().putString("fontsize", String.valueOf(next)).apply();
-        if (terminalView != null) terminalView.setTextSize(next);
-        refreshSettings();
-    }
+    private androidx.fragment.app.Fragment savedInstanceStateFragment = null;
 
     private int getFontSize() {
         try {
             String s = prefs.getString("fontsize", null);
             if (s == null) return 14;
-            return Integer.parseInt(s);
+            int v = Integer.parseInt(s);
+            return (v < 8 || v > 28) ? 14 : v;
         } catch (Exception e) {
             return 14;
         }
     }
 
-    private void saveBool(String key, boolean val) {
-        prefs.edit().putBoolean(key, val).apply();
-    }
-
-    /** 安全读取布尔值：真实 Termux 偏好文件里同名 key 可能是别的数据类型，避免 ClassCastException。 */
-    private boolean safeGetBool(String key, boolean def) {
-        try {
-            return prefs.getBoolean(key, def);
-        } catch (Exception e) {
-            return def;
-        }
-    }
-
-    private void applySetting(String key, boolean on) {
-        switch (key) {
-            case "screen_always_on":
-                if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                break;
-            case "show_extra_keys":
-            case "soft_keyboard_enabled":
-                toast("设置已保存，重启终端生效");
-                break;
-        }
-    }
-
-    private void resetSettings() {
-        // 只清除本控制面板写入的 key，绝不清 Termux 自身配置
-        SharedPreferences.Editor e = prefs.edit();
-        e.remove("fontsize");
-        e.remove("mcp_verbose_log");
-        e.apply();
-        refreshSettings();
-        toast("已恢复默认设置");
-    }
-
+    /** 切到设置页时：同步终端字体与屏幕常亮（官方设置Fragment负责持久化） */
     private void refreshSettings() {
-        if (fontSizeLabel == null) return;
-        fontSizeLabel.setText("字体大小：" + getFontSize() + " sp");
-        if (toolbarSwitch != null) toolbarSwitch.setChecked(safeGetBool("show_extra_keys", true));
-        if (keyboardSwitch != null) keyboardSwitch.setChecked(safeGetBool("soft_keyboard_enabled", true));
-        if (screenOnSwitch != null) screenOnSwitch.setChecked(safeGetBool("screen_always_on", false));
-        if (logSwitch != null) logSwitch.setChecked(safeGetBool("mcp_verbose_log", false));
         if (terminalView != null) terminalView.setTextSize(getFontSize());
+        try {
+            if (prefs.getBoolean("screen_always_on", false))
+                getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else
+                getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Exception ignored) {}
     }
 
     // ==================== 工具方法 ====================
