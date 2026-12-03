@@ -34,7 +34,6 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.google.android.material.card.MaterialCardView;
-import com.google.android.material.materialswitch.MaterialSwitch;
 import com.termux.R;
 import com.termux.app.TermuxService;
 import com.termux.shared.termux.shell.TermuxShellManager;
@@ -404,12 +403,7 @@ public class McpMainActivity extends AppCompatActivity {
         MaterialCardView svcCard = newCard();
         LinearLayout svb = cardBody(svcCard);
         svb.addView(sectionTitle("MCP 服务"));
-        com.google.android.material.materialswitch.MaterialSwitch sw =
-                new com.google.android.material.materialswitch.MaterialSwitch(this);
-        sw.setTextOn("开");
-        sw.setTextOff("关");
-        sw.setShowText(false);
-        sw.setChecked(McpService.isRunning());
+        android.widget.Switch sw = makeSwitch(McpService.isRunning());
         sw.setOnCheckedChangeListener((btn, on) -> {
             if (on) {
                 startService(new Intent(this, McpService.class));
@@ -493,7 +487,7 @@ public class McpMainActivity extends AppCompatActivity {
     }
 
     // ==================== Tab 3: 设置 ====================
-    private MaterialSwitch fontSizeSwitch, toolbarSwitch, keyboardSwitch, screenOnSwitch, logSwitch;
+    private android.widget.Switch fontSizeSwitch, toolbarSwitch, keyboardSwitch, screenOnSwitch, logSwitch;
     private TextView fontSizeLabel;
 
     private LinearLayout buildSettingsPage() {
@@ -554,7 +548,7 @@ public class McpMainActivity extends AppCompatActivity {
         return page;
     }
 
-    private MaterialSwitch addToggleRow(LinearLayout parent, String label, String key, boolean def) {
+    private android.widget.Switch addToggleRow(LinearLayout parent, String label, String key, boolean def) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -566,11 +560,7 @@ public class McpMainActivity extends AppCompatActivity {
         t.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(t);
-        MaterialSwitch sw = new MaterialSwitch(this);
-        sw.setTextOn("开");
-        sw.setTextOff("关");
-        sw.setShowText(false);
-        sw.setChecked(safeGetBool(key, def));
+        android.widget.Switch sw = makeSwitch(safeGetBool(key, def));
         sw.setOnCheckedChangeListener((btn, on) -> {
             saveBool(key, on);
             applySetting(key, on);
@@ -713,6 +703,27 @@ public class McpMainActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(12);
         return lp;
+    }
+
+    /** 创建原生 Switch（不依赖 Material 主题，显式设颜色，避免开关不显示） */
+    private android.widget.Switch makeSwitch(boolean checked) {
+        android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setChecked(checked);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            android.content.res.ColorStateList thumbOn = android.content.res.ColorStateList.valueOf(COLOR_PRIMARY);
+            sw.setThumbTintList(thumbOn);
+            android.content.res.ColorStateList track = new android.content.res.ColorStateList(
+                    new int[][]{
+                            new int[]{android.R.attr.state_checked},
+                            new int[]{}
+                    },
+                    new int[]{COLOR_PRIMARY, 0xFFBDBDBD});
+            sw.setTrackTintList(track);
+        }
+        // 让开关有合适的大小
+        int pad = dp(2);
+        sw.setPadding(pad, pad, pad, pad);
+        return sw;
     }
 
     /** 主动唤起软键盘 */
